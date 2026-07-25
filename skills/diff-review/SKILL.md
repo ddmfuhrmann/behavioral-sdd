@@ -29,7 +29,7 @@ Review a code diff against a revised plan and project guidelines. Produce action
 | Missing tests | Plan assertion with no corresponding test |
 | Breaking changes | Changed method signature, removed field, changed error code |
 | Unnecessary complexity | Abstraction added for single use case, premature generalization |
-| Guideline violations | See `.skills/code-style.md`, `.skills/project-architecture.md` |
+| Guideline violations | See `CLAUDE.md`, `.skills/code-style.md`, `.skills/error-handling.md`, `.skills/patterns.md` |
 | Dead code | Commented-out code, unused imports, unreachable branches |
 
 ## Checklist

@@ -8,6 +8,7 @@ tools:
   - Edit
   - Bash
 skills:
+  - bsdd:bsdd-conventions
   - bsdd:edge-case-generation
   - bsdd:karpathy-guidelines
   - bsdd:caveman

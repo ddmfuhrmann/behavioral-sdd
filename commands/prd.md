@@ -8,7 +8,7 @@ Creates a PRD via conversational grill-me. Use before `/bsdd:plan` for larger-sc
 
 ## Procedure
 
-1. Use `AskUserQuestion` to collect, one question at a time:
+1. Load the `bsdd:grill-me` skill via the Skill tool — its challenge dimensions govern the follow-ups you ask below. Then use `AskUserQuestion` to collect, one question at a time:
    - "What is the feature name?"
    - "What problem does it solve? Who is affected?"
    - "What is the measurable objective?"

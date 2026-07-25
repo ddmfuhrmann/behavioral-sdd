@@ -14,6 +14,7 @@ Autonomous performance optimization, always based on a plan. Uses the plan to de
 
 ## Procedure
 
+0. Load the `bsdd:bsdd-conventions` skill via the Skill tool. It defines the workflow gates, the artifact paths, and the sub-agent roster this command operates under.
 1. Locate and read `.plans/YYYY-MM-DD-<title>.md`.
 2. Check whether the plan contains measurable **Performance criteria**.
 

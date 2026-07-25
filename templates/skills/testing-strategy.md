@@ -24,7 +24,7 @@ Choose the right test type for each assertion. Default to the test type that giv
 ## Coverage targets
 - All plan assertions must have at least one test.
 - All error paths in the revised plan must be tested.
-- Edge cases from `.skills/edge-case-generation.md` applied to each public method/endpoint.
+- Edge cases applied to each public method/endpoint: boundary values, null/empty input, invalid input, concurrent access, wrong-state transitions, external dependency failure.
 
 ## Checklist
 - [ ] Test type matches the dependency profile of the code under test

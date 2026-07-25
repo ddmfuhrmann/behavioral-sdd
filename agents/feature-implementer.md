@@ -8,6 +8,7 @@ tools:
   - Edit
   - Bash
 skills:
+  - bsdd:bsdd-conventions
   - bsdd:plan-first-development
   - bsdd:karpathy-guidelines
   - bsdd:caveman

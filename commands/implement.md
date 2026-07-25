@@ -14,6 +14,7 @@ Orchestrates the complete implementation: code + tests, with automatic correctio
 
 ## Procedure
 
+0. Load the `bsdd:bsdd-conventions` skill via the Skill tool. It defines the workflow gates, the artifact paths, and the sub-agent roster this command operates under.
 1. Locate the file `.plans/YYYY-MM-DD-<title>.md` and read it.
 2. Spawn the `bsdd:feature-implementer` with the full plan content.
 3. Read the implementation summary produced by the `bsdd:feature-implementer`:

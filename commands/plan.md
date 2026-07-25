@@ -9,6 +9,7 @@ Entry point of the development cycle. Transforms any input (conversation, ticket
 
 ## Procedure
 
+0. Load the `bsdd:bsdd-conventions` skill via the Skill tool. It defines the workflow gates, the artifact paths, and the sub-agent roster this command operates under.
 1. Enter plan mode via `EnterPlanMode` so the rest of this command runs inside the native planning flow. This gives you the native plan file (its path is provided in the plan mode system message) and the native approval UI at the end. The user must consent to entering plan mode.
 2. Use the native Plan agent (subagent_type: Plan) to explore the codebase and understand the impact of the task.
 3. Produce a structured plan with the following sections:
@@ -22,7 +23,7 @@ Entry point of the development cycle. Transforms any input (conversation, ticket
    - **Risks** — what could go wrong
    - **Performance criteria** — measurable criteria if any, or "none" if not applicable
    - **Blocking questions** — questions that must be answered before implementing
-4. Start the grill-me loop automatically:
+4. Load the `bsdd:grill-me` skill via the Skill tool, then start the grill-me loop automatically. The skill's challenge dimensions — load-bearing assumptions, hidden scope, risky design choices, missing edge cases, simpler alternatives — are what the questions must probe:
    - For each relevant question about the plan, use `AskUserQuestion` with one question at a time.
    - Always include the recommended answer as the first option.
    - If the answer can be found in the codebase, explore the code and answer without asking.

@@ -8,6 +8,7 @@ tools:
   - Edit
   - Bash
 skills:
+  - bsdd:bsdd-conventions
   - bsdd:database-seeding
   - bsdd:postgres-explain-analyze
   - bsdd:benchmark-execution
