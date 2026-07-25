@@ -6,14 +6,36 @@
 
 Este workflow é **spec-driven e plan-first**: nenhum código é escrito sem um plano salvo. O contexto é preservado entre etapas via arquivos locais em `.plans/`, e as responsabilidades são distribuídas entre subagentes isolados para evitar que contexto de uma etapa contamine outra.
 
+O behavioral-sdd é distribuído como plugin do Claude Code. Instale e rode `/bsdd:init` uma vez por projeto — veja [Setup](#setup).
+
 Decisões principais:
 
-- **Prefixo `bsdd-`** — evita colisão com skills nativas do Claude Code (`/plan`, `/review`, `/test`).
-- **Grill-me como loop conversacional** — integrado ao `/bsdd-plan` via `AskUserQuestion`, uma pergunta por vez, sem comando separado.
-- **`/bsdd-implement` orquestra implement + test + loop de correção** — sem necessidade de invocar `/test` separadamente.
-- **`/bsdd-ship` unifica review + ADR check + handoff** — um único comando para fechar o ciclo.
-- **Integrações isoladas em Haiku 4.5** — `git-agent` é barato e focado; domain agents nunca chamam git diretamente.
-- **`caveman` e `karpathy-guidelines` sempre ativos** — todos os agentes carregam essas skills por padrão.
+- **Namespace `bsdd:`** — o nome do plugin prefixa todo componente, então nada colide com as skills nativas do Claude Code (`/plan`, `/review`, `/test`).
+- **Grill-me como loop conversacional** — integrado ao `/bsdd:plan` via `AskUserQuestion`, uma pergunta por vez, sem comando separado.
+- **`/bsdd:implement` orquestra implement + test + loop de correção** — sem necessidade de invocar `/test` separadamente.
+- **`/bsdd:ship` unifica review + ADR check + handoff** — um único comando para fechar o ciclo.
+- **Integrações isoladas em `haiku`** — `git-agent` é barato e focado; domain agents nunca chamam git diretamente.
+- **`caveman` e `karpathy-guidelines` sempre ativos** — pré-carregados em cada domain agent pelo campo `skills:` do frontmatter, então o conteúdo está no contexto desde o startup, não descoberto no meio da tarefa.
+
+---
+
+## Setup
+
+```bash
+/plugin marketplace add ddmfuhrmann/behavioral-sdd
+```
+
+```bash
+/plugin install bsdd@behavioral-sdd
+```
+
+```bash
+/bsdd:init
+```
+
+O `/bsdd:init` infere o stack a partir dos arquivos de build, escreve um `CLAUDE.md` adaptado, copia as três skills adaptáveis para `.skills/` e adiciona `.plans/`, `.prds/`, `.ship/`, `.handoff/` ao `.gitignore`. Nunca sobrescreve arquivo existente.
+
+Três skills são suas para adaptar e ficam no seu repo: `.skills/code-style.md`, `.skills/error-handling.md`, `.skills/testing-strategy.md`. Todas as outras vêm com o plugin e são atualizadas junto com ele.
 
 ---
 
@@ -22,16 +44,16 @@ Decisões principais:
 ```
 [conversa livre / ticket / PRD]
          │
-    /bsdd-prd  (opcional — features de maior escopo)
+    /bsdd:prd  (opcional — features de maior escopo)
          │
-    /bsdd-plan  ──→  [grill-me loop via AskUserQuestion]  ──→  plano salvo em .plans/
+    /bsdd:plan  ──→  [grill-me loop via AskUserQuestion]  ──→  plano salvo em .plans/
          │
-    /bsdd-implement <título>
+    /bsdd:implement <título>
          ├──→  [feature-implementer]  (escreve código)
          ├──→  [test-implementer]     (escreve e roda testes)
          └──→  loop de correção automática (até 3x, depois checkpoint)
          │
-    /bsdd-ship
+    /bsdd:ship
          ├──→  [git-agent]    (obtém diff)
          ├──→  [reviewer]     (analisa diff vs plano)
          ├──→  grill-me das findings via AskUserQuestion
@@ -44,31 +66,31 @@ Decisões principais:
 **Fluxo com optimize:**
 
 ```
-    /bsdd-implement <título>
-         │ (ao concluir: AskUserQuestion — rodar /bsdd-optimize?)
+    /bsdd:implement <título>
+         │ (ao concluir: AskUserQuestion — rodar /bsdd:optimize?)
          ↓
-    /bsdd-optimize <título>
+    /bsdd:optimize <título>
          └──→  [optimizer]    (baseline → análise → loop)
               salva relatório em .plans/YYYY-MM-DD-<título>-optimization.md
          ↓
-    /bsdd-ship
+    /bsdd:ship
 ```
 
 **Fluxo com PRD:**
 
 ```
-    /bsdd-prd
+    /bsdd:prd
          ├──→  grill-me via AskUserQuestion
          └──→  salva .prds/YYYY-MM-DD-<título>.md
          ↓
-    /bsdd-plan  (lê o PRD como input)
+    /bsdd:plan  (lê o PRD como input)
 ```
 
 ---
 
 ## Comandos principais
 
-### /bsdd-plan
+### /bsdd:plan
 
 Entry point do ciclo. Aceita qualquer input (conversa, ticket, PRD, ideia).
 
@@ -77,7 +99,7 @@ Entry point do ciclo. Aceita qualquer input (conversa, ticket, PRD, ideia).
 3. Inicia grill-me automático — uma pergunta por vez via `AskUserQuestion`.
 4. Salva plano refinado em `.plans/YYYY-MM-DD-<título>.md`.
 
-### /bsdd-implement \<título\>
+### /bsdd:implement \<título\>
 
 Orquestra implementação completa. O argumento é o título kebab-case do plano.
 
@@ -85,11 +107,11 @@ Orquestra implementação completa. O argumento é o título kebab-case do plano
 2. Spawna `feature-implementer` (código de produção).
 3. Spawna `test-implementer` (testes).
 4. Se testes falham: loop automático de correção (até 3x), depois checkpoint via `AskUserQuestion`.
-5. Ao concluir: pergunta se quer rodar `/bsdd-optimize`.
+5. Ao concluir: pergunta se quer rodar `/bsdd:optimize`.
 
-### /bsdd-ship
+### /bsdd:ship
 
-Fecha o ciclo. Pode ser usado fora do pipeline para revisitar entregas anteriores. Antes de spawnar o reviewer, verifica o tamanho do PR via `git diff main --stat`: emite aviso inline em 600–900 linhas alteradas e aviso mais enfático acima de 900, sugerindo retornar ao `/bsdd-prd` para decompor em slices. O flow nunca é bloqueado.
+Fecha o ciclo. Pode ser usado fora do pipeline para revisitar entregas anteriores. Antes de spawnar o reviewer, verifica o tamanho do PR via `git diff main --stat`: emite aviso inline em 600–900 linhas alteradas e aviso mais enfático acima de 900, sugerindo retornar ao `/bsdd:prd` para decompor em slices. O flow nunca é bloqueado.
 
 1. Spawna `git-agent` para obter o diff.
 2. Spawna `reviewer` com plano + diff + summaries.
@@ -105,7 +127,7 @@ Fecha o ciclo. Pode ser usado fora do pipeline para revisitar entregas anteriore
 
 ## Comandos complementares
 
-### /bsdd-optimize \<título\>
+### /bsdd:optimize \<título\>
 
 Otimização de performance baseada em plano. Comportamento determinado pelo campo **Performance criteria** do plano.
 
@@ -114,11 +136,15 @@ Otimização de performance baseada em plano. Comportamento determinado pelo cam
 
 Em ambos os casos, o relatório é salvo localmente em `.plans/YYYY-MM-DD-<título>-optimization.md`.
 
-### /bsdd-prd
+### /bsdd:prd
 
-Cria PRD via grill-me conversacional. Use para features de maior escopo antes do `/bsdd-plan`. Uma pergunta por vez: nome, problema, objetivo mensurável, requisitos, fora do escopo, critérios de aceitação, bloqueadores. Para features estimadas em mais de 500 linhas, um loop de decomposição em slices é disparado antes de salvar: cada slice recebe título kebab-case, descrição, estimativa de linhas e dependências. O PRD salvo inclui a tabela `## Slices`. Se a decomposição for recusada, uma nota é adicionada ao PRD.
+Cria PRD via grill-me conversacional. Use para features de maior escopo antes do `/bsdd:plan`. Uma pergunta por vez: nome, problema, objetivo mensurável, requisitos, fora do escopo, critérios de aceitação, bloqueadores. Para features estimadas em mais de 500 linhas, um loop de decomposição em slices é disparado antes de salvar: cada slice recebe título kebab-case, descrição, estimativa de linhas e dependências. O PRD salvo inclui a tabela `## Slices`. Se a decomposição for recusada, uma nota é adicionada ao PRD.
 
-### /bsdd-sync-patterns
+### /bsdd:init
+
+Faz o bootstrap do workflow no projeto. Rode uma vez, no começo — ou de novo se algum sub-agente reportar skill de projeto ausente. Infere o stack antes de perguntar qualquer coisa, então a maioria das perguntas é confirmação de uma tecla. Nunca sobrescreve arquivo existente.
+
+### /bsdd:sync-patterns
 
 Escaneia o código-fonte e reescreve `.skills/patterns.md` com snippets canônicos atualizados. Usar após implementar um padrão novo que outros agentes devem seguir.
 
@@ -128,12 +154,13 @@ Escaneia o código-fonte e reescreve `.skills/patterns.md` com snippets canônic
 
 | Comando | Quando usar |
 |---|---|
-| `/bsdd-prd` | Antes do plan, para features de maior escopo |
-| `/bsdd-plan` | Sempre — entry point do ciclo |
-| `/bsdd-implement <título>` | Após grill-me concluir e plano salvo |
-| `/bsdd-ship` | Após implement completar com sucesso |
-| `/bsdd-optimize <título>` | Performance — standalone ou pós-implement |
-| `/bsdd-sync-patterns` | Após implementar padrão novo relevante |
+| `/bsdd:init` | Uma vez por projeto, antes de tudo |
+| `/bsdd:prd` | Antes do plan, para features de maior escopo |
+| `/bsdd:plan` | Sempre — entry point do ciclo |
+| `/bsdd:implement <título>` | Após grill-me concluir e plano salvo |
+| `/bsdd:ship` | Após implement completar com sucesso |
+| `/bsdd:optimize <título>` | Performance — standalone ou pós-implement |
+| `/bsdd:sync-patterns` | Após implementar padrão novo relevante |
 
 ---
 
@@ -141,12 +168,12 @@ Escaneia o código-fonte e reescreve `.skills/patterns.md` com snippets canônic
 
 | Tipo | Agente | Modelo | Responsabilidade |
 |---|---|---|---|
-| Orchestrator | `/bsdd-plan`, `/bsdd-implement`, `/bsdd-ship`, `/bsdd-optimize`, `/bsdd-prd` | Sonnet 4.6 (inline) | Coordena fluxo, usa AskUserQuestion, nunca escreve código |
-| Domain | `feature-implementer` | Sonnet 4.6 | Escreve código de produção |
-| Domain | `test-implementer` | Sonnet 4.6 | Escreve e roda testes |
-| Domain | `reviewer` | Opus 4.8 | Analisa diff vs plano |
-| Optimizer | `optimizer` | Opus 4.8 | Loop de medição + otimização, evidence-based |
-| Integration | `git-agent` | Haiku 4.5 | Branch, commit, PR |
+| Orchestrator | `/bsdd:plan`, `/bsdd:implement`, `/bsdd:ship`, `/bsdd:optimize`, `/bsdd:prd` | session model (inline) | Coordena fluxo, usa AskUserQuestion, nunca escreve código |
+| Domain | `bsdd:feature-implementer` | `sonnet` | Escreve código de produção |
+| Domain | `bsdd:test-implementer` | `sonnet` | Escreve e roda testes |
+| Domain | `bsdd:reviewer` | `opus` | Analisa diff vs plano |
+| Optimizer | `bsdd:optimizer` | `opus` | Loop de medição + otimização, evidence-based |
+| Integration | `bsdd:git-agent` | `haiku` | Branch, commit, PR |
 
 **Princípio de isolamento:** domain agents nunca chamam git diretamente — delegam para `git-agent` via o orquestrador.
 
@@ -160,7 +187,7 @@ Escaneia o código-fonte e reescreve `.skills/patterns.md` com snippets canônic
 | `.prds/YYYY-MM-DD-<título>.md` | PRD com frontmatter |
 | `.plans/YYYY-MM-DD-<título>-optimization.md` | Relatório de otimização |
 | `.ship/YYYY-MM-DD-<título>/` | Review summary, ADRs, handoff doc |
-| `.skills/patterns.md` | Snippets canônicos do codebase (atualizado via `/bsdd-sync-patterns`) |
+| `.skills/patterns.md` | Snippets canônicos do codebase (atualizado via `/bsdd:sync-patterns`) |
 | `docs/workflow.md` | Este documento (English) |
 | `docs/workflow.pt-br.md` | Este documento (Português BR) |
 
@@ -198,4 +225,4 @@ Plugins disponíveis para o sub-agente `reviewer`:
 
 Se `.bsdd-plugins.yml` estiver ausente, todos os plugins rodam em modo `auto` — mesmo comportamento de antes desta feature.
 
-Os arquivos de plugin ficam em `.skills/plugins/` no repositório behavioral-sdd. Cada arquivo é autocontido: descreve propósito, detecção automática, procedimento, mapeamento de severidade e formato de output.
+Os arquivos de plugin ficam em `docs/plugins/` no repositório behavioral-sdd. Cada arquivo é autocontido: descreve propósito, detecção automática, procedimento, mapeamento de severidade e formato de output.

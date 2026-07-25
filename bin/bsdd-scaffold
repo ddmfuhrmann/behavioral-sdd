@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# bsdd-scaffold — copy this plugin's project templates into the current project.
+#
+# Usage:  bsdd-scaffold [--force]
+# stdout: one line per file, prefixed created / skipped / overwritten
+# exit:   0 = done; non-zero = blocked
+#
+# Resolves the plugin root from its own location, so it works regardless of
+# where the plugin is installed. Never overwrites without --force.
+set -uo pipefail
+
+FORCE=0
+[ "${1:-}" = "--force" ] && FORCE=1
+
+# Resolve this script's real directory, following symlinks.
+SRC="${BASH_SOURCE[0]}"
+while [ -L "$SRC" ]; do
+  DIR="$(cd -P "$(dirname "$SRC")" && pwd)"
+  SRC="$(readlink "$SRC")"
+  [[ "$SRC" != /* ]] && SRC="$DIR/$SRC"
+done
+BIN_DIR="$(cd -P "$(dirname "$SRC")" && pwd)"
+PLUGIN_ROOT="$(cd -P "$BIN_DIR/.." && pwd)"
+TEMPLATES="$PLUGIN_ROOT/templates"
+
+if [ ! -d "$TEMPLATES" ]; then
+  echo "[BSDD BLOCKED] templates/ not found at $TEMPLATES"
+  exit 1
+fi
+
+copy() {
+  local src="$1" dest="$2"
+  if [ -e "$dest" ] && [ "$FORCE" -eq 0 ]; then
+    echo "skipped     $dest (already exists — pass --force to replace)"
+    return
+  fi
+  mkdir -p "$(dirname "$dest")"
+  local verb="created"
+  [ -e "$dest" ] && verb="overwritten"
+  cp "$src" "$dest" || { echo "[BSDD BLOCKED] could not write $dest"; exit 1; }
+  echo "$verb     $dest"
+}
+
+copy "$TEMPLATES/CLAUDE.md" "CLAUDE.md"
+for f in "$TEMPLATES"/skills/*.md; do
+  [ -e "$f" ] || continue
+  copy "$f" ".skills/$(basename "$f")"
+done
+
+# Working artifacts are local by design — never committed.
+IGNORE_ENTRIES=(".plans/" ".prds/" ".ship/" ".handoff/")
+if [ -e .gitignore ] || git rev-parse --git-dir >/dev/null 2>&1; then
+  for entry in "${IGNORE_ENTRIES[@]}"; do
+    if [ -e .gitignore ] && grep -qxF "$entry" .gitignore; then
+      echo "skipped     .gitignore ($entry already listed)"
+    else
+      printf '%s\n' "$entry" >> .gitignore
+      echo "appended    .gitignore ($entry)"
+    fi
+  done
+fi
+
+echo
+echo "Next: fill in the <placeholders> in CLAUDE.md and adapt .skills/*.md to this stack."

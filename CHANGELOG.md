@@ -10,6 +10,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.1.0] - 2026-07-25
+
+behavioral-sdd is now a **Claude Code plugin** instead of a directory tree you copy into your project.
+
+### ⚠ Breaking
+
+- **Commands are namespaced.** `/bsdd-plan` → `/bsdd:plan`, and likewise for `prd`, `implement`, `ship`, `optimize`, `sync-patterns`. The `bsdd` prefix now comes from the plugin name, so command filenames dropped it (`commands/plan.md`).
+- **Sub-agents are namespaced:** `feature-implementer` → `bsdd:feature-implementer`, and likewise for the other four.
+- **`cp -r .claude .skills your-project/` is no longer supported.** Install the plugin and run `/bsdd:init`:
+  ```
+  /plugin marketplace add ddmfuhrmann/behavioral-sdd
+  /plugin install bsdd@behavioral-sdd
+  /bsdd:init
+  ```
+  Existing copy-based projects keep working as-is — they just stop receiving updates. To migrate: install the plugin, delete your copied `.claude/` and the framework skills from `.skills/`, keep `code-style.md`, `error-handling.md`, `testing-strategy.md`, `patterns.md`, and update the command names in your `CLAUDE.md`.
+- **Skills split into two homes.** The ten framework skills ship inside the plugin and update with it. The three you adapt (`code-style`, `error-handling`, `testing-strategy`) are written into your project by `/bsdd:init` and stay yours.
+
+### Added
+- `/bsdd:init` — bootstraps a project: infers the stack from build files, writes a tailored `CLAUDE.md`, copies the adaptable skills into `.skills/`, and appends the artifact directories to `.gitignore`. Never overwrites an existing file.
+- `bsdd:bsdd-conventions` skill — the workflow contract (gates, artifacts, sub-agent responsibilities). Replaces the framework half of the old template `CLAUDE.md`, which a plugin cannot load as project context.
+- `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`
+- `bin/bsdd-scaffold` — resolves the plugin root from its own location to copy templates into the current project
+- `LICENSE` (MIT)
+
+### Changed
+- Framework skills are **preloaded** into the sub-agents that need them, via the `skills:` frontmatter field, which injects full skill content at startup. This replaces the old `.skills/*.md` relative-path references, which resolved against the user's project and therefore broke once the files shipped inside a plugin.
+- Reviewer plugin scripts moved to `bin/` and are invoked as bare commands — `bsdd-sonar`, `bsdd-xlint`, `bsdd-trivy` — since `bin/` is added to the Bash tool's `PATH` while the plugin is enabled. Their thin contract docs moved to `docs/plugins/`.
+- Agents pin models by alias (`opus`, `sonnet`, `haiku`) instead of dated model IDs, so they don't go stale.
+- Every command now declares `description` and, where it takes a plan title, `argument-hint`.
+- Root `CLAUDE.md` now documents *this repo* as a plugin repo; the project template moved to `templates/CLAUDE.md`.
+
+### Removed
+- `.claude/` and `.skills/` as distributed directories — components now live at the repo root (`commands/`, `agents/`, `skills/`), where Claude Code discovers them.
+
+---
+
 ## [0.0.5] - 2026-06-22
 
 ### Added
@@ -79,7 +115,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Skills: `caveman`, `karpathy-guidelines`, `code-style`, `diff-review`, `grill-me`, `plan-first-development`, `edge-case-generation`, `error-handling`, `testing-strategy`, `benchmark-execution`, `database-seeding`, `postgres-explain-analyze`, `optimization-reporting`
 - Workflow documentation in English (`docs/workflow.md`) and Portuguese BR (`docs/workflow.pt-br.md`)
 
-[Unreleased]: https://github.com/ddmfuhrmann/behavioral-sdd/compare/v0.0.5...HEAD
+[Unreleased]: https://github.com/ddmfuhrmann/behavioral-sdd/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/ddmfuhrmann/behavioral-sdd/compare/v0.0.5...v0.1.0
 [0.0.5]: https://github.com/ddmfuhrmann/behavioral-sdd/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/ddmfuhrmann/behavioral-sdd/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/ddmfuhrmann/behavioral-sdd/compare/v0.0.2...v0.0.3

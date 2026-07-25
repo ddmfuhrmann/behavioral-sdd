@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "bsdd",
+  "displayName": "Behavioral SDD",
+  "version": "0.1.0",
+  "description": "Spec-driven development workflow: plan → implement → ship → optimize, with scoped sub-agents and evidence-based gates",
+  "author": {
+    "name": "Daniel Fuhrmann"
+  },
+  "homepage": "https://github.com/ddmfuhrmann/behavioral-sdd",
+  "repository": "https://github.com/ddmfuhrmann/behavioral-sdd",
+  "license": "MIT",
+  "keywords": ["workflow", "planning", "code-review", "spec-driven-development", "sdd"]
+}
