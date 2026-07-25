@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# bsdd-static-analysis — run every enabled reviewer plugin in parallel and
+# concatenate their findings.
+#
+# Usage:  bsdd-static-analysis [changed_file ...]
+# stdout: each plugin's reviewer-format output, verbatim, in a stable order,
+#         preceded by a one-line-per-plugin summary
+# stderr: progress/logs (plugin noise never reaches stdout)
+# exit:   0 = the fan-out ran. A blocked plugin does not fail the run — its
+#         [<PLUGIN> BLOCKED] section is reported and the others still count.
+#         Non-zero is reserved for the launcher itself failing.
+#
+# Shell job control, not a fan-out of LLM sub-agents: running a fixed command and
+# relaying its stdout carries no judgment, so an agent per plugin would only add
+# latency, tokens, and the risk of it "helpfully" reformatting the output. A
+# script is also the stronger context firewall — plugin stderr is never
+# tokenized by anyone.
+set -uo pipefail
+
+# Canonical registry. name|command|accepts_file_args|serial_group
+#
+# The launcher iterates over THIS list and only consults the config file for
+# which entries to drop. A plugin name read from .bsdd-plugins.yml never becomes
+# a command: that file belongs to the analyzed project, and a project can come
+# from anywhere. The file is data; this list is code.
+PLUGINS=(
+  "pmd|bsdd-pmd|1|"
+  "spotbugs|bsdd-spotbugs|1|"
+  "trivy|bsdd-trivy|0|"
+  "xlint-removal|bsdd-xlint|0|build"
+)
+
+CONFIG=".bsdd-plugins.yml"
+TIMEOUT="${BSDD_PLUGIN_TIMEOUT:-600}"
+
+log() { echo "$@" >&2; }
+
+# --- Config ----------------------------------------------------------------
+# Only one fact is extracted: which plugins are explicitly disabled. `auto` and
+# `true` are the same instruction to a launcher — invoke it, and let the plugin
+# self-guard on its own prerequisites. That makes this a denylist extractor
+# rather than a YAML interpreter, and it makes the failure mode fail-open: a
+# malformed config at worst runs a plugin that would have skipped itself. The
+# fail-closed direction would be far worse — silently skipping analysis and
+# reporting a clean bill of health on a PR nobody checked.
+#
+# Accepts both the documented `plugins: > reviewer:` nesting and a bare
+# `reviewer:` at the top level.
+parse_config() {
+  local mode="$1"   # disabled | declared
+  [ -f "$CONFIG" ] || return 0
+  awk -v mode="$mode" '
+    function indent(s,   n) { match(s, /^[ ]*/); return RLENGTH }
+    {
+      raw = $0
+      sub(/#.*/, "", raw)                       # strip comments
+      if (raw ~ /^[ \t]*$/) next
+      gsub(/\t/, "    ", raw)                   # tabs are not YAML indentation, but be lenient
+      ind = indent(raw)
+      body = raw
+      gsub(/^[ ]+|[ ]+$/, "", body)
+      if (body !~ /:/) next
+
+      key = body; sub(/:.*$/, "", key)
+      val = body; sub(/^[^:]*:[ ]*/, "", val)
+      gsub(/^["'\''"]|["'\''"]$/, "", val)
+      gsub(/^[ ]+|[ ]+$/, "", val)
+
+      while (top > 0 && ind <= indents[top]) top--
+      top++
+      indents[top] = ind
+      keys[top] = key
+
+      path = ""
+      for (i = 1; i <= top; i++) path = path (i > 1 ? "." : "") keys[i]
+
+      if (path ~ /^(plugins\.)?reviewer\.[^.]+$/ && val == "") {
+        split(path, p, ".")
+        if (mode == "declared") print p[top]
+      }
+      if (path ~ /^(plugins\.)?reviewer\.[^.]+\.enabled$/) {
+        split(path, p, ".")
+        if (mode == "disabled" && tolower(val) == "false") print p[top - 1]
+      }
+    }
+  ' "$CONFIG"
+}
+
+DISABLED=$(parse_config disabled)
+DECLARED=$(parse_config declared)
+
+is_disabled() {
+  [ -n "$DISABLED" ] && printf '%s\n' "$DISABLED" | grep -qxF "$1"
+}
+
+# Names in the config that this version does not ship — e.g. a leftover `sonar`
+# entry from before the engine swap. A warning, never a failure.
+if [ -n "$DECLARED" ]; then
+  known=$(printf '%s\n' "${PLUGINS[@]}" | cut -d'|' -f1)
+  while IFS= read -r name; do
+    [ -z "$name" ] && continue
+    printf '%s\n' "$known" | grep -qxF "$name" || \
+      log "bsdd-static-analysis: ignoring unknown plugin '$name' in $CONFIG"
+  done <<< "$DECLARED"
+fi
+
+# --- Execution -------------------------------------------------------------
+
+TMP_DIR=$(mktemp -d) || { echo "[STATIC-ANALYSIS BLOCKED] could not create temp dir."; exit 1; }
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+# Portable per-plugin watchdog — macOS has no coreutils `timeout`. Guards against
+# a plugin wedging on a network stall or a container that never returns.
+run_guarded() {
+  local secs="$1"; shift
+  "$@" & local job=$!
+  ( sleep "$secs"; kill -TERM "$job" 2>/dev/null ) 2>/dev/null & local watchdog=$!
+  wait "$job"; local rc=$?
+  kill -TERM "$watchdog" 2>/dev/null
+  wait "$watchdog" 2>/dev/null
+  return $rc
+}
+
+run_plugin() {
+  local name="$1" cmd="$2" takes_files="$3"; shift 3
+  if [ "$takes_files" = "1" ]; then
+    run_guarded "$TIMEOUT" "$cmd" "$@" >"$TMP_DIR/$name.out" 2>"$TMP_DIR/$name.err"
+  else
+    run_guarded "$TIMEOUT" "$cmd" >"$TMP_DIR/$name.out" 2>"$TMP_DIR/$name.err"
+  fi
+  echo $? > "$TMP_DIR/$name.rc"
+}
+
+SELECTED=()
+SERIAL=()
+for entry in "${PLUGINS[@]}"; do
+  IFS='|' read -r name cmd takes_files group <<< "$entry"
+
+  if is_disabled "$name"; then
+    log "bsdd-static-analysis: $name disabled in $CONFIG — skipping"
+    continue
+  fi
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    log "bsdd-static-analysis: $cmd not on PATH — skipping $name"
+    continue
+  fi
+
+  SELECTED+=("$entry")
+  if [ "$group" = "build" ]; then
+    SERIAL+=("$entry")
+  else
+    run_plugin "$name" "$cmd" "$takes_files" "$@" &
+  fi
+done
+
+# Plugins that invoke the project's build system share a lock — Gradle serializes
+# (or fails) on concurrent invocations against the same project. They run as one
+# sequential chain, which still runs in parallel with everything else. Only
+# xlint-removal is in this group today; the structure is what keeps a second one
+# from becoming a race.
+if [ "${#SERIAL[@]}" -gt 0 ]; then
+  (
+    for entry in "${SERIAL[@]}"; do
+      IFS='|' read -r name cmd takes_files group <<< "$entry"
+      run_plugin "$name" "$cmd" "$takes_files" "$@"
+    done
+  ) &
+fi
+
+if [ "${#SELECTED[@]}" -eq 0 ]; then
+  echo "### Static Analysis"
+  echo
+  echo "Static analysis: no plugins enabled."
+  exit 0
+fi
+
+log "bsdd-static-analysis: running ${#SELECTED[@]} plugin(s) ..."
+wait
+
+# --- Report ----------------------------------------------------------------
+# Summary first so the caller can see coverage at a glance without parsing the
+# sections; then each plugin's stdout verbatim, in registry order.
+
+# `grep -c` already prints 0 on no match, and exits 1 while doing it — a `|| echo 0`
+# fallback would emit the count twice.
+count_findings() {
+  local n
+  n=$(grep -cE '^\[(BLOCKER|WARNING|SUGGESTION)\]' "$1" 2>/dev/null)
+  printf '%s' "${n:-0}"
+}
+
+echo "### Static Analysis"
+echo
+for entry in "${SELECTED[@]}"; do
+  IFS='|' read -r name cmd takes_files group <<< "$entry"
+  rc=$(cat "$TMP_DIR/$name.rc" 2>/dev/null || echo "?")
+  n=$(count_findings "$TMP_DIR/$name.out")
+  if [ "$rc" != "0" ]; then
+    echo "- **$name** — blocked (exit $rc)"
+  elif grep -qE '^[A-Za-z]+: skipped' "$TMP_DIR/$name.out" 2>/dev/null; then
+    echo "- **$name** — skipped"
+  else
+    echo "- **$name** — $n finding(s)"
+  fi
+done
+echo
+
+for entry in "${SELECTED[@]}"; do
+  IFS='|' read -r name cmd takes_files group <<< "$entry"
+  if [ -s "$TMP_DIR/$name.out" ]; then
+    cat "$TMP_DIR/$name.out"
+  else
+    echo "### ${name}"
+    echo
+    echo "[$(printf '%s' "$name" | tr '[:lower:]-' '[:upper:]_') BLOCKED] produced no output."
+    tail -3 "$TMP_DIR/$name.err" 2>/dev/null
+  fi
+  echo
+done

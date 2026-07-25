@@ -71,8 +71,10 @@ If one of these is absent, the project has not been initialized: fall back to th
 ```yaml
 plugins:
   reviewer:
-    sonar:
-      enabled: auto        # auto = only if sonar-project.properties exists
+    pmd:
+      enabled: auto        # auto = only if Java sources are in scope
+    spotbugs:
+      enabled: auto        # auto = only if compiled bytecode is already present
     xlint-removal:
       enabled: auto        # auto = only if a Java build file exists
     trivy:
@@ -81,4 +83,4 @@ plugins:
 
 `enabled` values: `auto` (default — opt-in by detection), `true` (always run), `false` (never run). If the file is absent, all plugins default to `auto`.
 
-Each plugin ships as an executable on `PATH` while this plugin is enabled: `bsdd-sonar`, `bsdd-xlint`, `bsdd-trivy`.
+Plugins are never invoked one by one. `/bsdd:ship` and `/bsdd:static-analysis` both call the **`bsdd-static-analysis`** launcher, which reads this config, runs the enabled plugins in parallel, and returns their findings under one summary. The individual executables (`bsdd-pmd`, `bsdd-spotbugs`, `bsdd-xlint`, `bsdd-trivy`) are on `PATH` but are implementation detail.

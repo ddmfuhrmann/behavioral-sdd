@@ -39,7 +39,7 @@ Secondary question: **does it follow project guidelines without introducing unne
 6. Check guideline compliance.
 7. Produce the review summary with severity-labeled findings.
 
-> Plugins (`sonar`, `xlint-removal`, `trivy`) are **not** run here. `/bsdd:ship` spawns a separate Haiku plugin-runner that executes the `bsdd-sonar` / `bsdd-xlint` / `bsdd-trivy` commands, and the orchestrator merges those findings with yours. You focus on the plan audit and guidelines.
+> Plugins (`pmd`, `spotbugs`, `xlint-removal`, `trivy`) are **not** run here. `/bsdd:ship` runs the `bsdd-static-analysis` launcher directly, and the orchestrator merges those findings with yours. You focus on the plan audit and guidelines.
 
 ## What to look for
 

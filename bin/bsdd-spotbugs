@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# bsdd-spotbugs — run SpotBugs bytecode analysis and emit reviewer-format findings.
+#
+# Usage:  bsdd-spotbugs [changed_file ...]
+# stdout: reviewer-format findings (restricted to changed files when any are passed)
+# stderr: progress/logs
+# exit:   0 = ran or skipped; non-zero = blocked
+#
+# SpotBugs complements bsdd-pmd rather than overlapping it: PMD matches patterns on
+# the AST, SpotBugs analyzes bytecode and so catches the dataflow family (null
+# dereference on a specific path, leaked resources) that AST matching cannot see.
+#
+# It NEVER builds the project. It analyzes bytecode that is already there and skips
+# otherwise. Triggering a build here would reintroduce exactly the cost and the
+# build-system coupling this plugin set was meant to remove.
+set -uo pipefail
+
+SB_VERSION="4.10.3"
+SB_SHA256="e814ee5bf9665412658c4d684e45eae3cf993148a71bc8bc93fb343e92288151"
+SB_URL="https://github.com/spotbugs/spotbugs/releases/download/${SB_VERSION}/spotbugs-${SB_VERSION}.zip"
+
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/bsdd/spotbugs"
+SB_HOME="$CACHE_DIR/spotbugs-${SB_VERSION}"
+
+# Conventional compiled-output locations for Gradle, Maven and IntelliJ.
+BYTECODE_CANDIDATES=(
+  "build/classes/java/main"
+  "build/classes/kotlin/main"
+  "target/classes"
+  "out/production/classes"
+)
+
+log() { echo "$@" >&2; }
+
+jqx() {
+  if command -v jq >/dev/null 2>&1; then
+    jq "$@"
+  else
+    docker run --rm -i ghcr.io/jqlang/jq:latest "$@"
+  fi
+}
+
+sha256_of() {
+  if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
+  elif command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else echo ""; fi
+}
+
+# --- Auto-detection guards -------------------------------------------------
+
+# Actually run java rather than just locating it: macOS ships a /usr/bin/java shim
+# that exists with no JDK installed and only fails when invoked, which would turn a
+# clean skip into a confusing failure further down.
+java -version >/dev/null 2>&1 || { echo "SpotBugs: skipped (no working java on PATH)."; exit 0; }
+
+if ! command -v jq >/dev/null 2>&1 && ! docker info >/dev/null 2>&1; then
+  echo "[SPOTBUGS BLOCKED] needs jq on PATH, or Docker to run jq in a container."
+  exit 1
+fi
+
+BYTECODE_DIRS=()
+for d in "${BYTECODE_CANDIDATES[@]}"; do
+  if [ -d "$d" ] && [ -n "$(find "$d" -name '*.class' -print -quit 2>/dev/null)" ]; then
+    BYTECODE_DIRS+=("$d")
+  fi
+done
+
+if [ "${#BYTECODE_DIRS[@]}" -eq 0 ]; then
+  echo "SpotBugs: skipped (no compiled bytecode found — build the project first)."
+  exit 0
+fi
+
+# --- Bootstrap the pinned distribution -------------------------------------
+
+if [ ! -f "$SB_HOME/lib/spotbugs.jar" ]; then
+  command -v curl >/dev/null 2>&1 || { echo "[SPOTBUGS BLOCKED] curl not found on PATH."; exit 1; }
+  command -v unzip >/dev/null 2>&1 || { echo "[SPOTBUGS BLOCKED] unzip not found on PATH."; exit 1; }
+  mkdir -p "$CACHE_DIR" || { echo "[SPOTBUGS BLOCKED] could not create $CACHE_DIR"; exit 1; }
+
+  ZIP="$CACHE_DIR/spotbugs-${SB_VERSION}.zip"
+  log "SpotBugs: downloading ${SB_VERSION} (one-time, ~16MB) ..."
+  if ! curl -fsSL -o "$ZIP" "$SB_URL"; then
+    echo "[SPOTBUGS BLOCKED] download failed: $SB_URL"
+    exit 1
+  fi
+
+  ACTUAL=$(sha256_of "$ZIP")
+  if [ -n "$ACTUAL" ] && [ "$ACTUAL" != "$SB_SHA256" ]; then
+    rm -f "$ZIP"
+    echo "[SPOTBUGS BLOCKED] checksum mismatch for spotbugs-${SB_VERSION}.zip"
+    echo "  expected: $SB_SHA256"
+    echo "  actual:   $ACTUAL"
+    exit 1
+  fi
+
+  if ! unzip -q -o "$ZIP" -d "$CACHE_DIR"; then
+    echo "[SPOTBUGS BLOCKED] could not unpack $ZIP"
+    exit 1
+  fi
+  rm -f "$ZIP"
+fi
+
+# --- Run -------------------------------------------------------------------
+TMP_DIR=$(mktemp -d) || { echo "[SPOTBUGS BLOCKED] could not create temp dir."; exit 1; }
+trap 'rm -rf "$TMP_DIR"' EXIT
+REPORT="$TMP_DIR/spotbugs.sarif"
+
+log "SpotBugs: analyzing ${BYTECODE_DIRS[*]} ..."
+
+# -low reports every confidence level; the SARIF level decides severity below.
+# -noClassOk keeps an empty analysis from being an error.
+# No -auxclasspath: deriving the dependency classpath is build-system specific and
+# would re-couple this plugin to Gradle/Maven. Missing-class warnings go to stderr.
+java -jar "$SB_HOME/lib/spotbugs.jar" -textui \
+  -sarif -low -noClassOk \
+  -output "$REPORT" \
+  "${BYTECODE_DIRS[@]}" >"$TMP_DIR/sb.out" 2>"$TMP_DIR/sb.err"
+RC=$?
+
+if [ ! -s "$REPORT" ]; then
+  echo "[SPOTBUGS BLOCKED] SpotBugs produced no report (exit $RC). Last error output:"
+  tail -5 "$TMP_DIR/sb.err" 2>/dev/null
+  exit 1
+fi
+
+# --- Extract ---------------------------------------------------------------
+# SARIF severity comes from `level`; SpotBugs does not populate `rank` there.
+#   error -> BLOCKER, warning -> WARNING, note -> SUGGESTION
+#
+# The SARIF uri is package-relative ("com/example/Sample.java"), not repo-relative,
+# so it cannot be compared against a diff file list directly. Resolve it below.
+raw=$(jqx -r '
+  .runs[]?.results[]?
+  | (if .level == "error" then "BLOCKER"
+     elif .level == "warning" then "WARNING"
+     else "SUGGESTION" end) as $sev
+  | [ $sev,
+      (.locations[0].physicalLocation.artifactLocation.uri // "unknown"),
+      (.locations[0].physicalLocation.region.startLine // 0),
+      (.ruleId // "unknown"),
+      (.message.text // "" | gsub("\n"; " "))
+    ] | @tsv
+' "$REPORT" 2>"$TMP_DIR/jq.err")
+
+# A crashing filter must not be reported as a clean run: on a review tool,
+# "no issues found" is the one wrong answer that nobody double-checks.
+if [ -s "$TMP_DIR/jq.err" ]; then
+  echo "[SPOTBUGS BLOCKED] could not parse the SpotBugs report:"
+  head -3 "$TMP_DIR/jq.err"
+  exit 1
+fi
+
+# Resolve package-relative paths to repo-relative ones by suffix match against the
+# tracked file list, so findings line up with the paths the caller passed.
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git ls-files > "$TMP_DIR/tracked.txt" 2>/dev/null
+else
+  : > "$TMP_DIR/tracked.txt"
+fi
+
+resolve_path() {
+  local uri="$1" hit
+  hit=$(grep -m1 -E "(^|/)$(printf '%s' "$uri" | sed 's/[][\.*^$/]/\\&/g')$" "$TMP_DIR/tracked.txt" 2>/dev/null)
+  [ -n "$hit" ] && printf '%s' "$hit" || printf '%s' "$uri"
+}
+
+findings=""
+while IFS=$'\t' read -r sev uri line rule msg; do
+  [ -z "${sev:-}" ] && continue
+  path=$(resolve_path "$uri")
+  # Restrict to the changed files when the caller passed any.
+  if [ "$#" -gt 0 ]; then
+    match=0
+    for want in "$@"; do
+      [ "$want" = "$path" ] && { match=1; break; }
+    done
+    [ "$match" -eq 0 ] && continue
+  fi
+  findings+="[$sev] $path:$line — $msg ($rule)"$'\n'
+done <<< "$raw"
+
+findings=$(printf '%s' "$findings" | sed '/^$/d')
+
+echo "### SpotBugs Bytecode Analysis"
+echo
+if [ -n "$findings" ]; then
+  echo "$findings"
+else
+  echo "SpotBugs: no issues found in changed files."
+fi

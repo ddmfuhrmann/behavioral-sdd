@@ -50,7 +50,7 @@ Then install from this checkout and confirm the components load:
 claude plugin marketplace add . && claude plugin install bsdd@behavioral-sdd
 ```
 
-`/bsdd:*` should list seven commands, and `bsdd:*` five agents. For workflow changes, dogfood the full chain — `/bsdd:plan` → `/bsdd:implement` → `/bsdd:ship` — on a scratch project.
+`/bsdd:*` should list eight commands, and `bsdd:*` five agents. For workflow changes, dogfood the full chain — `/bsdd:plan` → `/bsdd:implement` → `/bsdd:ship` — on a scratch project.
 
 ---
 
