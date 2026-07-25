@@ -6,6 +6,7 @@ tools:
   - Read
   - Bash
 skills:
+  - bsdd:bsdd-conventions
   - bsdd:diff-review
   - bsdd:karpathy-guidelines
   - bsdd:caveman

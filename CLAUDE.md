@@ -33,6 +33,7 @@ Components are namespaced by the plugin name: `/bsdd:plan`, `bsdd:reviewer`, `bs
 4. **Agents pin models by alias** (`opus`, `sonnet`, `haiku`), never by dated model ID.
 5. **Keep the `docs/*.pt-br.md` pairs in sync** with their English counterparts.
 6. `docs/design/*.md` and `docs/brainstorm.md` are historical records. Do not retrofit new naming into them.
+7. **Every user-visible change bumps `version` in `.claude-plugin/plugin.json` and lands a `CHANGELOG.md` entry — in the same PR.** Semver: breaking change to a command, agent, or artifact path → major; new command, agent, or skill → minor; fix or wiring correction → patch. Open a new `## [x.y.z] - YYYY-MM-DD` section, move the relevant `## [Unreleased]` content into it, and add the compare link at the bottom of the file. A change that touches only `docs/` or this file needs neither.
 
 ---
 

@@ -10,6 +10,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.2.1] - 2026-07-25
+
+### Fixed
+
+- **Two skill references pointed at files that are never created.** `diff-review` sent the reviewer to `.skills/project-architecture.md` — no command writes it; it now points at `CLAUDE.md`, `.skills/code-style.md`, `.skills/error-handling.md` and `.skills/patterns.md`. The `testing-strategy` template pointed at `.skills/edge-case-generation.md`, but `edge-case-generation` is a framework skill injected into `bsdd:test-implementer` via frontmatter and never lands in the user's `.skills/`; the bullet now names the edge-case categories directly.
+- **`bsdd-conventions` and `grill-me` were orphaned** — neither was wired to anything, so they only loaded if the model happened to match their `description`. `bsdd-conventions` is now injected into `bsdd:feature-implementer`, `bsdd:test-implementer`, `bsdd:reviewer` and `bsdd:optimizer` via `skills:`, and loaded explicitly by `/bsdd:plan`, `/bsdd:implement`, `/bsdd:ship` and `/bsdd:optimize`. `grill-me` is now loaded explicitly by `/bsdd:plan` and `/bsdd:prd`, which previously only mentioned it in prose.
+
+---
+
 ## [0.2.0] - 2026-07-25
 
 The static-analysis engine changed: **SonarQube is out, PMD + SpotBugs are in**, behind a new parallel launcher.
@@ -147,7 +156,9 @@ behavioral-sdd is now a **Claude Code plugin** instead of a directory tree you c
 - Skills: `caveman`, `karpathy-guidelines`, `code-style`, `diff-review`, `grill-me`, `plan-first-development`, `edge-case-generation`, `error-handling`, `testing-strategy`, `benchmark-execution`, `database-seeding`, `postgres-explain-analyze`, `optimization-reporting`
 - Workflow documentation in English (`docs/workflow.md`) and Portuguese BR (`docs/workflow.pt-br.md`)
 
-[Unreleased]: https://github.com/ddmfuhrmann/behavioral-sdd/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/ddmfuhrmann/behavioral-sdd/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/ddmfuhrmann/behavioral-sdd/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/ddmfuhrmann/behavioral-sdd/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/ddmfuhrmann/behavioral-sdd/compare/v0.0.5...v0.1.0
 [0.0.5]: https://github.com/ddmfuhrmann/behavioral-sdd/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/ddmfuhrmann/behavioral-sdd/compare/v0.0.3...v0.0.4

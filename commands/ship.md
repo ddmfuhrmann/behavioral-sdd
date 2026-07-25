@@ -9,6 +9,7 @@ Unifies review, ADR check, and handoff into a single conversational flow. Trigge
 
 ## Procedure
 
+0. Load the `bsdd:bsdd-conventions` skill via the Skill tool. It defines the workflow gates, the artifact paths, and the sub-agent roster this command operates under.
 1. Spawn the `bsdd:git-agent` to get the diff (`git diff main`) and `git diff main --stat`.
 1b. Count changed lines from the `--stat` output.
    - If 600–900 lines: emit an inline warning — "⚠ This PR touches N lines. Consider splitting into slices before review."
