@@ -9,29 +9,29 @@ as regras de design que mantêm cada um no seu papel.
 
 ## Modelo: orquestrador + especialistas
 
-Os slash commands `bsdd-*` (`.claude/commands/`) são **orquestradores**. Rodam na
+Os slash commands `bsdd-*` (`commands/`) são **orquestradores**. Rodam na
 sessão principal, seguram a conversa e dão `Spawn` em **subagents** especialistas
-(`.claude/agents/`) para o trabalho que se beneficia de contexto isolado e de um
+(`agents/`) para o trabalho que se beneficia de contexto isolado e de um
 conjunto restrito de ferramentas.
 
 ```
-/bsdd-implement ──▶ feature-implementer ──▶ test-implementer
+/bsdd:implement ──▶ feature-implementer ──▶ test-implementer
                          │ (loop de correção em caso de falha de teste)
-/bsdd-ship ─────▶ reviewer ──▶ (fix via feature-implementer) ──▶ git-agent
-/bsdd-optimize ─▶ optimizer
+/bsdd:ship ─────▶ reviewer ──▶ (fix via feature-implementer) ──▶ git-agent
+/bsdd:optimize ─▶ optimizer
 ops de git ─────▶ git-agent  (branches, commits, diffs, PRs)
 ```
 
-O planejamento (`/bsdd-prd`, `/bsdd-plan`) roda deliberadamente na **thread
+O planejamento (`/bsdd:prd`, `/bsdd:plan`) roda deliberadamente na **thread
 principal**, não num subagent — planejar precisa do contexto completo da conversa,
 que o isolamento removeria. Veja [Lacunas conhecidas](#lacunas-conhecidas).
 
 > **Restrição — subagents não conseguem invocar slash commands.** Um subagent roda
 > num contexto isolado com um conjunto fixo de ferramentas; ele não tem como disparar
-> `/bsdd-ship` nem qualquer outro comando, não importa o que o prompt dele diga. Slash
+> `/bsdd:ship` nem qualquer outro comando, não importa o que o prompt dele diga. Slash
 > commands são um construto da sessão principal. É por isso que o `feature-implementer`
 > não consegue "chamar o ship" — é estrutural, não um bug. **O encadeamento de fases
-> tem que morar num orquestrador da thread principal** (o `/bsdd-run` proposto, veja
+> tem que morar num orquestrador da thread principal** (o `/bsdd:run` proposto, veja
 > [`brainstorm.md`](brainstorm.md) #6), nunca dentro de um subagent.
 
 ---
@@ -40,11 +40,11 @@ que o isolamento removeria. Veja [Lacunas conhecidas](#lacunas-conhecidas).
 
 | Subagent | Modelo | Ferramentas | Papel | Invocado por |
 |---|---|---|---|---|
-| `feature-implementer` | Sonnet 4.6 | Read, Write, Edit, Bash | Escreve código de produção exatamente como o plano descreve | `/bsdd-implement`, `/bsdd-ship` (fixes) |
-| `test-implementer` | Sonnet 4.6 | Read, Write, Edit, Bash | Escreve e roda testes que verificam o plano | `/bsdd-implement` |
-| `reviewer` | Opus 4.8 | Read, Bash | Audita o diff contra o plano; quality gate | `/bsdd-ship` |
-| `optimizer` | Opus 4.8 | Read, Write, Edit, Bash | Performance baseada em evidência (medir → mudar → medir) | `/bsdd-optimize` |
-| `git-agent` | Haiku 4.5 | Bash | Operações de git: branches, commits, diffs, PRs | só orquestradores |
+| `bsdd:feature-implementer` | `sonnet` | Read, Write, Edit, Bash | Escreve código de produção exatamente como o plano descreve | `/bsdd:implement`, `/bsdd:ship` (fixes) |
+| `bsdd:test-implementer` | `sonnet` | Read, Write, Edit, Bash | Escreve e roda testes que verificam o plano | `/bsdd:implement` |
+| `bsdd:reviewer` | `opus` | Read, Bash | Audita o diff contra o plano; quality gate | `/bsdd:ship` |
+| `bsdd:optimizer` | `opus` | Read, Write, Edit, Bash | Performance baseada em evidência (medir → mudar → medir) | `/bsdd:optimize` |
+| `bsdd:git-agent` | `haiku` | Bash | Operações de git: branches, commits, diffs, PRs | só orquestradores |
 
 ---
 
@@ -92,14 +92,14 @@ estruturados** que o orquestrador repassa:
 
 O plano em si é passado **inline no prompt do spawn** — não há arquivo de plano
 compartilhado que os subagents leiam. (O plano salvo canônico fica em
-`.plans/YYYY-MM-DD-<title>.md`, escrito pelo `/bsdd-plan`.)
+`.plans/YYYY-MM-DD-<title>.md`, escrito pelo `/bsdd:plan`.)
 
 ---
 
 ## Fluxos de orquestração
 
 ### Implement (com loop de correção)
-`/bsdd-implement` spawna o `feature-implementer`, depois o `test-implementer`. Em
+`/bsdd:implement` spawna o `feature-implementer`, depois o `test-implementer`. Em
 caso de falha de teste, registra a assinatura do erro, re-spawna o implementer com o
 output da falha e re-testa. Um **circuit breaker** aborta se a nova assinatura de
 erro for igual à da tentativa anterior — evitando um loop de thrash. Após falhas
@@ -107,14 +107,14 @@ repetidas, faz checkpoint via `AskUserQuestion` (tentar de novo / intervir /
 abandonar).
 
 ### Ship (quality gate → handoff)
-`/bsdd-ship` spawna o `git-agent` para o diff, avisa em PRs grandes (600–900 / >900
+`/bsdd:ship` spawna o `git-agent` para o diff, avisa em PRs grandes (600–900 / >900
 linhas), spawna o `reviewer`, percorre os achados com `AskUserQuestion` (corrigir /
 adiar / abrir issue), roda uma checagem de ADR, coleta contexto de handoff e então
 spawna o `git-agent` para abrir o PR. Artefatos de review/ADR/handoff são salvos em
 `.ship/` e são **gitignored** — nunca commitados.
 
 ### Optimize
-`/bsdd-optimize` spawna o `optimizer` só quando há uma preocupação mensurável.
+`/bsdd:optimize` spawna o `optimizer` só quando há uma preocupação mensurável.
 Estabelece baseline antes de qualquer mudança, aplica uma mudança por vez e reporta
 trade-offs.
 
@@ -139,7 +139,7 @@ forçados está anotado em [`brainstorm.md`](brainstorm.md) (ideia #1).
 
 ## Lacunas conhecidas
 
-- **Sem subagent de planner/PRD.** `/bsdd-prd` e `/bsdd-plan` rodam na thread
+- **Sem subagent de planner/PRD.** `/bsdd:prd` e `/bsdd:plan` rodam na thread
   principal. É intencional (planejar precisa de contexto completo), mas significa que
   a qualidade do plano depende do orquestrador, não de um especialista isolado.
 - **Enforcement só por prosa** de várias regras de segurança — veja princípio #2.

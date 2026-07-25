@@ -1,0 +1,21 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "behavioral-sdd",
+  "metadata": {
+    "description": "Behavioral SDD — spec-driven development workflow for Claude Code"
+  },
+  "owner": {
+    "name": "Daniel Fuhrmann"
+  },
+  "plugins": [
+    {
+      "name": "bsdd",
+      "description": "Spec-driven development workflow: plan → implement → ship → optimize, with scoped sub-agents and evidence-based gates",
+      "category": "workflow",
+      "source": {
+        "source": "github",
+        "repo": "ddmfuhrmann/behavioral-sdd"
+      }
+    }
+  ]
+}
