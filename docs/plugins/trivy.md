@@ -2,11 +2,14 @@
 
 ## Purpose
 
-Scans project dependencies for known CVEs — direct and transitive. SonarQube Community
-does not include this check.
+Scans project dependencies for known CVEs — direct and transitive. Neither PMD nor
+SpotBugs covers this: they analyze your code, not what it depends on.
 
-The procedure is fully scripted in [`trivy.sh`](trivy.sh). This file is the contract,
-not a procedure to execute by hand.
+The procedure is fully scripted in `bin/bsdd-trivy`. This file is the contract, not a
+procedure to execute by hand.
+
+Normally you do not invoke this directly: `/bsdd:static-analysis` and `/bsdd:ship` both
+go through `bsdd-static-analysis`, which runs this plugin in parallel with the others.
 
 ## Auto-detection
 

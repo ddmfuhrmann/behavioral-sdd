@@ -160,6 +160,7 @@ Escaneia o código-fonte e reescreve `.skills/patterns.md` com snippets canônic
 | `/bsdd:implement <título>` | Após grill-me concluir e plano salvo |
 | `/bsdd:ship` | Após implement completar com sucesso |
 | `/bsdd:optimize <título>` | Performance — standalone ou pós-implement |
+| `/bsdd:static-analysis [path ...]` | Plugins de análise estática sobre o diff atual, fora de um ship completo |
 | `/bsdd:sync-patterns` | Após implementar padrão novo relevante |
 
 ---
@@ -205,7 +206,9 @@ Plugins incrementam os sub-agentes com harness de ferramentas externas. Configur
 # .bsdd-plugins.yml
 plugins:
   reviewer:
-    sonar:
+    pmd:
+      enabled: auto
+    spotbugs:
       enabled: auto
     xlint-removal:
       enabled: auto
@@ -219,7 +222,8 @@ Plugins disponíveis para o sub-agente `reviewer`:
 
 | Plugin | Propósito | Gatilho de detecção automática |
 |---|---|---|
-| `sonar` | Análise estática via SonarQube (Docker) | `sonar-project.properties` na raiz do projeto |
+| `pmd` | Análise de fonte com PMD (JVM do host, distribuição em cache) | Fontes Java no escopo |
+| `spotbugs` | Análise de bytecode com SpotBugs — pega os bugs de fluxo de dados que o PMD estruturalmente não vê | Bytecode já compilado presente (nunca compila o projeto) |
 | `xlint-removal` | Warnings Java `@Deprecated(forRemoval=true)` | `build.gradle.kts`, `build.gradle` ou `pom.xml` na raiz |
 | `trivy` | Scan de CVEs em dependências diretas e transitivas | Docker disponível (`docker info` retorna 0) |
 

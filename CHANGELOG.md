@@ -10,6 +10,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.2.0] - 2026-07-25
+
+The static-analysis engine changed: **SonarQube is out, PMD + SpotBugs are in**, behind a new parallel launcher.
+
+### ⚠ Breaking
+
+- **The `sonar` plugin is gone**, along with the `bsdd-sonar` command and `docs/plugins/sonar.md`. A leftover `sonar:` entry in your `.bsdd-plugins.yml` does not break anything — the launcher warns on stderr and ignores it — but it no longer does anything. Replace it with `pmd:` and `spotbugs:`.
+- **`sonar-project.properties` and `.bsdd-sonar-token` are no longer used.** `.bsdd-sonar-token` was removed from the template `.gitignore`; delete the file from your project if it is still there.
+- **Coverage loss to be aware of:** PMD is essentially a Java analyzer. If you were relying on SonarQube Community to also scan TypeScript, Python or another language in the same pass, that coverage is gone — this is not a like-for-like replacement on polyglot projects.
+
+### Added
+
+- **`/bsdd:static-analysis [path ...]`** — run the analysis plugins on demand over the current diff, without a full `/bsdd:ship`.
+- **`bin/bsdd-static-analysis`** — the launcher. Reads `.bsdd-plugins.yml`, runs the enabled plugins as parallel shell jobs, and returns a per-plugin summary followed by each plugin's findings verbatim. Plugins that invoke the project's build system share a serialization group, since Gradle serializes or fails on concurrent invocations against the same project. Per-plugin watchdog via `BSDD_PLUGIN_TIMEOUT` (default 600s).
+- **`bin/bsdd-pmd`** — PMD 7.26.0 source analysis. Severity is mapped on two axes (priority *and* rule category), because 76 of the 97 Error Prone rules sit at priority 3 and a priority-only table would file nearly everything as WARNING. Project override via `.bsdd-pmd.xml`.
+- **`bin/bsdd-spotbugs`** — SpotBugs 4.10.3 bytecode analysis, covering the dataflow family (null dereference on a path, leaked resources) that AST pattern matching structurally cannot see. **It never builds the project** — it analyzes bytecode that is already present and skips otherwise.
+- `docs/plugins/pmd.md`, `docs/plugins/spotbugs.md`, `docs/plugins/static-analysis.md`.
+
+### Changed
+
+- **`/bsdd:ship` no longer manages plugins itself.** It calls `bsdd-static-analysis` directly, in parallel with the reviewer sub-agent. The dedicated Haiku plugin-runner sub-agent is gone: running a fixed command and relaying its stdout carries no judgment, and a script is the stronger context firewall — an agent *reads* the build noise before discarding it, a script never lets it be tokenized at all.
+- **The LLM no longer infers a compile command.** The whole `--prepare` inference step disappeared with SonarQube; nothing in the review path guesses at your build system anymore.
+- Both analyzers run on the **host JVM** from pinned, checksum-verified distributions cached in `${XDG_CACHE_HOME:-$HOME/.cache}/bsdd/`, not from containers. PMD's official image is amd64-only and runs about three times slower under emulation on Apple Silicon. Docker is now required only by `trivy`.
+- **Nothing is written into the analyzed project** — no token file, no generated config, and no edits to the project's `.gitignore`.
+
+### Removed
+
+- `bin/bsdd-sonar`, `docs/plugins/sonar.md`, and the `.bsdd-sonar-token` entry in `.gitignore`.
+- The SonarQube server container, the docker network, the port binding, the health/Compute-Engine polling loops, the `admin:admin` token bootstrap, and the ~4.2GB of images they required.
+
+---
+
 ## [0.1.0] - 2026-07-25
 
 behavioral-sdd is now a **Claude Code plugin** instead of a directory tree you copy into your project.

@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# bsdd-pmd — run PMD source analysis and emit reviewer-format findings.
+#
+# Usage:  bsdd-pmd [changed_file ...]
+# stdout: reviewer-format findings (restricted to changed files when any are passed)
+# stderr: progress/logs
+# exit:   0 = ran or skipped; non-zero = blocked
+#
+# PMD runs on the host JVM from a pinned, cached distribution — not from a
+# container. The official image is amd64-only, so on Apple Silicon it runs under
+# emulation at roughly a third of native speed. Nothing is written to the analyzed
+# project; the distribution lives in the user cache dir.
+set -uo pipefail
+
+PMD_VERSION="7.26.0"
+PMD_SHA256="9f55cb7ff0e9f9a66dd2f005eaa370e84c8a4cd971b134aa14a930c4a283ebc9"
+PMD_URL="https://github.com/pmd/pmd/releases/download/pmd_releases/${PMD_VERSION}/pmd-dist-${PMD_VERSION}-bin.zip"
+
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/bsdd/pmd"
+PMD_HOME="$CACHE_DIR/pmd-bin-${PMD_VERSION}"
+RULESET_OVERRIDE=".bsdd-pmd.xml"
+DEFAULT_RULESET="rulesets/java/quickstart.xml"
+
+log() { echo "$@" >&2; }
+
+# jq is the parser (PMD emits JSON; awk would break on commas and quotes inside
+# rule messages), but it is not a prerequisite — fall back to a container.
+jqx() {
+  if command -v jq >/dev/null 2>&1; then
+    jq "$@"
+  else
+    docker run --rm -i ghcr.io/jqlang/jq:latest "$@"
+  fi
+}
+
+sha256_of() {
+  if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
+  elif command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else echo ""; fi
+}
+
+# --- Auto-detection guards -------------------------------------------------
+# Skips print no section header, matching the other reviewer plugins.
+
+# Actually run java rather than just locating it: macOS ships a /usr/bin/java shim
+# that exists with no JDK installed and only fails when invoked, which would turn a
+# clean skip into a confusing failure further down.
+java -version >/dev/null 2>&1 || { echo "PMD: skipped (no working java on PATH)."; exit 0; }
+
+if ! command -v jq >/dev/null 2>&1 && ! docker info >/dev/null 2>&1; then
+  echo "[PMD BLOCKED] needs jq on PATH, or Docker to run jq in a container."
+  exit 1
+fi
+
+# Build the analysis file list. Prefer the changed files the caller passed;
+# otherwise every tracked .java file. Going through git keeps generated sources
+# under build/ and target/ out of the scan for free — they are not tracked.
+TMP_DIR=$(mktemp -d) || { echo "[PMD BLOCKED] could not create temp dir."; exit 1; }
+trap 'rm -rf "$TMP_DIR"' EXIT
+FILE_LIST="$TMP_DIR/files.txt"
+
+if [ "$#" -gt 0 ]; then
+  printf '%s\n' "$@" | grep -E '\.java$' > "$FILE_LIST" 2>/dev/null
+else
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git ls-files '*.java' > "$FILE_LIST" 2>/dev/null
+  else
+    find . -name '*.java' -not -path '*/build/*' -not -path '*/target/*' \
+      -not -path '*/out/*' -not -path '*/.git/*' > "$FILE_LIST" 2>/dev/null
+  fi
+fi
+
+# Drop entries that no longer exist (a diff lists deleted files too).
+if [ -s "$FILE_LIST" ]; then
+  while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done < "$FILE_LIST" > "$FILE_LIST.tmp"
+  mv "$FILE_LIST.tmp" "$FILE_LIST"
+fi
+
+if [ ! -s "$FILE_LIST" ]; then
+  echo "PMD: skipped (no Java sources in scope)."
+  exit 0
+fi
+
+# --- Bootstrap the pinned distribution -------------------------------------
+
+if [ ! -x "$PMD_HOME/bin/pmd" ]; then
+  command -v curl >/dev/null 2>&1 || { echo "[PMD BLOCKED] curl not found on PATH."; exit 1; }
+  command -v unzip >/dev/null 2>&1 || { echo "[PMD BLOCKED] unzip not found on PATH."; exit 1; }
+  mkdir -p "$CACHE_DIR" || { echo "[PMD BLOCKED] could not create $CACHE_DIR"; exit 1; }
+
+  ZIP="$CACHE_DIR/pmd-dist-${PMD_VERSION}-bin.zip"
+  log "PMD: downloading ${PMD_VERSION} (one-time, ~70MB) ..."
+  if ! curl -fsSL -o "$ZIP" "$PMD_URL"; then
+    echo "[PMD BLOCKED] download failed: $PMD_URL"
+    exit 1
+  fi
+
+  # The version is pinned in the URL and the digest is pinned here: this code
+  # downloads an archive and then executes it, so an unverified artifact would be
+  # a supply-chain hole.
+  ACTUAL=$(sha256_of "$ZIP")
+  if [ -n "$ACTUAL" ] && [ "$ACTUAL" != "$PMD_SHA256" ]; then
+    rm -f "$ZIP"
+    echo "[PMD BLOCKED] checksum mismatch for pmd-dist-${PMD_VERSION}-bin.zip"
+    echo "  expected: $PMD_SHA256"
+    echo "  actual:   $ACTUAL"
+    exit 1
+  fi
+
+  if ! unzip -q -o "$ZIP" -d "$CACHE_DIR"; then
+    echo "[PMD BLOCKED] could not unpack $ZIP"
+    exit 1
+  fi
+  rm -f "$ZIP"
+  chmod +x "$PMD_HOME/bin/pmd" 2>/dev/null
+fi
+
+# --- Ruleset ---------------------------------------------------------------
+# A project may override with .bsdd-pmd.xml — that is also the way to analyze a
+# language other than Java. Nothing is ever written into the project.
+if [ -f "$RULESET_OVERRIDE" ]; then
+  RULESET="$RULESET_OVERRIDE"
+  log "PMD: using project ruleset $RULESET_OVERRIDE"
+else
+  RULESET="$DEFAULT_RULESET"
+fi
+
+# --- Run -------------------------------------------------------------------
+REPORT="$TMP_DIR/pmd.json"
+log "PMD: analyzing $(wc -l < "$FILE_LIST" | tr -d ' ') file(s) ..."
+
+# --no-fail-on-violation: findings are the output, not a failure.
+# --no-fail-on-error: one unparseable file must not sink the whole review.
+"$PMD_HOME/bin/pmd" check \
+  --file-list "$FILE_LIST" \
+  -R "$RULESET" \
+  -f json \
+  --no-cache --no-progress --no-fail-on-violation --no-fail-on-error \
+  -z "$PWD" \
+  > "$REPORT" 2>"$TMP_DIR/pmd.err"
+RC=$?
+
+if [ ! -s "$REPORT" ]; then
+  echo "[PMD BLOCKED] PMD produced no report (exit $RC). Last error output:"
+  tail -5 "$TMP_DIR/pmd.err" 2>/dev/null
+  exit 1
+fi
+
+# --- Severity mapping ------------------------------------------------------
+# Mapped on two axes, because priority alone is degenerate: 76 of the 97 Error
+# Prone rules sit at priority 3, so a priority-only table would file almost
+# everything as WARNING. Category carries the signal that priority does not.
+#
+#   priority 1-2, outside Code Style/Documentation        -> BLOCKER
+#   priority 3, correctness-ish categories                -> WARNING
+#   everything else (style, docs, design, priority 4-5)   -> SUGGESTION
+#
+# Design rules land in SUGGESTION deliberately: they are complexity metrics and
+# the noisiest thing PMD reports on legacy code.
+# $rs must be bound before the `index` pipe: inside `[...] | index(...)` the
+# input `.` is the array, so a bare `.ruleset` there reads a field off the array
+# and aborts the filter.
+findings=$(jqx -r '
+  .files[]?
+  | .filename as $file
+  | .violations[]?
+  | .ruleset as $rs
+  | (if (.priority <= 2) and ($rs != "Code Style") and ($rs != "Documentation") then "BLOCKER"
+     elif (.priority == 3) and (["Error Prone","Multithreading","Security","Performance","Best Practices"] | index($rs) != null) then "WARNING"
+     else "SUGGESTION" end) as $sev
+  | "[\($sev)] \($file):\(.beginline) — \(.description) (\(.rule))"
+' "$REPORT" 2>"$TMP_DIR/jq.err")
+
+# A crashing filter must not be reported as a clean run: on a review tool,
+# "no issues found" is the one wrong answer that nobody double-checks.
+if [ -s "$TMP_DIR/jq.err" ]; then
+  echo "[PMD BLOCKED] could not parse the PMD report:"
+  head -3 "$TMP_DIR/jq.err"
+  exit 1
+fi
+
+echo "### PMD Static Analysis"
+echo
+if [ -n "$findings" ]; then
+  echo "$findings"
+else
+  echo "PMD: no issues found in changed files."
+fi

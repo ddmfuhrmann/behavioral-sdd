@@ -73,8 +73,10 @@ Adapt these to your stack — they live in this repo, not in the plugin.
 ```yaml
 plugins:
   reviewer:
-    sonar:
-      enabled: auto        # auto = only if sonar-project.properties exists
+    pmd:
+      enabled: auto        # auto = only if Java sources are in scope
+    spotbugs:
+      enabled: auto        # auto = only if compiled bytecode is already present
     xlint-removal:
       enabled: auto        # auto = only if a Java build file exists
     trivy:

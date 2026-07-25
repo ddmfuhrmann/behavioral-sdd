@@ -142,6 +142,7 @@ See `docs/workflow.md` for the full guide (with optimize and PRD flows).
 | `/bsdd:implement <title>` | After grill-me completes and plan is saved |
 | `/bsdd:ship` | After implement completes successfully |
 | `/bsdd:optimize <title>` | Performance — standalone or triggered after implement |
+| `/bsdd:static-analysis [path ...]` | Run the static-analysis plugins over the current diff, outside a full ship |
 | `/bsdd:sync-patterns` | After implementing a new pattern other agents should follow |
 
 ---
@@ -286,8 +287,10 @@ Plugins augment sub-agents with external tool analysis. Declare them per sub-age
 # .bsdd-plugins.yml
 plugins:
   reviewer:
-    sonar:
-      enabled: auto        # auto = only if sonar-project.properties exists
+    pmd:
+      enabled: auto        # auto = only if Java sources are in scope
+    spotbugs:
+      enabled: auto        # auto = only if compiled bytecode is present
     xlint-removal:
       enabled: auto        # auto = only if Java build file exists
     trivy:
@@ -300,7 +303,8 @@ If `.bsdd-plugins.yml` is absent, all plugins default to `auto`.
 
 | Plugin | Sub-agent | Purpose | Auto-detection |
 |---|---|---|---|
-| `sonar` | reviewer | SonarQube static analysis | `sonar-project.properties` present |
+| `pmd` | reviewer | PMD source analysis | Java sources in scope |
+| `spotbugs` | reviewer | SpotBugs bytecode analysis — dataflow bugs PMD cannot see | Compiled bytecode already present |
 | `xlint-removal` | reviewer | `@Deprecated(forRemoval=true)` warnings — Java only | Java build file present |
 | `trivy` | reviewer | CVE scan on dependencies | Docker available |
 
